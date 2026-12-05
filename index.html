@@ -1,0 +1,48 @@
+<!doctype html><html lang="id"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Karyalink</title>
+<style>
+:root{--bg:#0b1a1a;--c:#122626;--t:#e8f3ef;--m:#8fa8a0;--g:#22c55e}
+*{box-sizing:border-box}body{margin:0;font:15px system-ui,sans-serif;background:var(--bg);color:var(--t)}
+main{max-width:480px;margin:0 auto;padding:16px}h2{margin:8px 0}
+.card{background:var(--c);border-radius:14px;padding:14px;margin:10px 0}
+input,button{width:100%;padding:12px;border-radius:10px;border:1px solid #24403b;background:var(--bg);color:var(--t);margin:4px 0;font:inherit}
+button{background:var(--g);color:#052;border:0;font-weight:700;cursor:pointer}button.s{background:#24403b;color:var(--t)}
+nav{display:flex;gap:6px}nav button{padding:8px}.row{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.row button{width:auto;padding:8px 14px}.tag{font-size:12px;padding:2px 8px;border-radius:99px;background:#24403b}
+.paid{background:var(--g);color:#052}.m{color:var(--m)}.err{color:#f87171}
+img.qr{width:100%;max-width:280px;background:#fff;padding:10px;border-radius:12px;display:block;margin:10px auto}
+</style></head><body><main id="app"></main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script>
+const sb=supabase.createClient("https://hwtyyjvfhtatntgzqpbm.supabase.co","sb_publishable_9mhQsJKdJ6b7KkkdrhfnIQ_elhD8kfN");
+const $=s=>document.querySelector(s),app=$("#app"),rp=n=>"Rp "+Number(n).toLocaleString("id-ID");
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+let P=[],timer=null;
+const shell=h=>{clearInterval(timer);app.innerHTML=`<h2>Karyalink</h2><nav><button class="s" onclick="catalog()">Katalog</button><button class="s" onclick="history_()">Riwayat</button><button class="s" onclick="sb.auth.signOut().then(init)">Keluar</button></nav>${h}`};
+async function init(){const{data}=await sb.auth.getSession();data.session?catalog():authView()}
+function authView(){clearInterval(timer);app.innerHTML=`<h2>Karyalink</h2><p class="m">Satu link untuk semua jualanmu.</p><div class="card"><input id="e" type="email" placeholder="Email"><input id="p" type="password" placeholder="Kata sandi (min. 6)"><button onclick="auth(0)">Masuk</button><button class="s" onclick="auth(1)">Daftar</button><p id="m" class="err"></p></div>`}
+async function auth(reg){const email=$("#e").value,password=$("#p").value;
+const{error}=reg?await sb.auth.signUp({email,password}):await sb.auth.signInWithPassword({email,password});
+error?$("#m").textContent=error.message:init()}
+async function catalog(){const{data,error}=await sb.from("products").select("*").order("created_at",{ascending:false});P=data||[];
+shell(`<h3>Produk</h3>${error?`<p class="err">${esc(error.message)}</p>`:""}${P.map(p=>`<div class="card row"><div><b>${esc(p.name)}</b><br><span class="m">${rp(p.price)}</span></div><button onclick="buy('${p.id}')">Beli QRIS</button></div>`).join("")||'<p class="m">Belum ada produk. Tambahkan di bawah.</p>'}
+<div class="card"><b>Tambah produk</b><input id="n" placeholder="Nama produk"><input id="h" type="number" placeholder="Harga (min. 1000)"><button onclick="addP()">Simpan</button></div>`)}
+async function addP(){const name=$("#n").value.trim(),price=+$("#h").value;if(!name||price<1000)return alert("Isi nama dan harga minimal 1000");
+const{error}=await sb.from("products").insert({name,price});error?alert(error.message):catalog()}
+async function buy(id){const p=P.find(x=>x.id===id),oid="KL"+Date.now();
+const{error}=await sb.from("orders").insert({id:oid,product_id:p.id,product_name:p.name,total:p.price});
+error?alert(error.message):checkout(oid)}
+async function checkout(oid){shell(`<div class="card"><h3>Pembayaran QRIS</h3><p id="info" class="m">Membuat kode QR...</p><div id="qr"></div></div>`);
+const{data:{session}}=await sb.auth.getSession();
+const r=await fetch("/.netlify/functions/create-qris",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+session.access_token},body:JSON.stringify({orderId:oid})});
+const j=await r.json();if(!r.ok||!j.qrUrl){$("#info").innerHTML=`<span class="err">Gagal: ${esc(j.error||"tidak diketahui")}</span>`;return}
+$("#info").textContent="Scan dengan aplikasi e-wallet/m-banking (sandbox: gunakan simulator Midtrans).";
+$("#qr").innerHTML=`<img class="qr" src="${esc(j.qrUrl)}" alt="QRIS"><p class="m">Pesanan ${esc(oid)}. Menunggu pembayaran...</p>`;
+timer=setInterval(async()=>{const{data}=await sb.from("orders").select("status").eq("id",oid).single();
+if(data?.status==="paid")success(oid);else if(data?.status==="expired"){clearInterval(timer);$("#info").textContent="Pembayaran kedaluwarsa."}},3000)}
+async function success(oid){const{data:o}=await sb.from("orders").select("*").eq("id",oid).single();
+shell(`<div class="card" style="text-align:center"><h1 style="color:var(--g)">&#10003;</h1><h3>Pembayaran Berhasil</h3><p>${esc(o.product_name)}<br><b>${rp(o.total)}</b></p><p class="m">No. pesanan ${esc(o.id)}</p><button onclick="catalog()">Kembali ke Katalog</button></div>`)}
+async function history_(){const{data}=await sb.from("orders").select("*").order("created_at",{ascending:false});
+shell(`<h3>Riwayat Transaksi</h3>${(data||[]).map(o=>`<div class="card row"><div><b>${esc(o.product_name)}</b><br><span class="m">${rp(o.total)} &middot; ${esc(o.id)}</span></div><span class="tag ${o.status==="paid"?"paid":""}">${esc(o.status)}</span></div>`).join("")||'<p class="m">Belum ada transaksi.</p>'}`)}
+init();
+</script></body></html>
